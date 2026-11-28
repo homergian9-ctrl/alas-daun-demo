@@ -156,6 +156,8 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
    </div>
    <div class="section-head"><h2>Aktivitas terbaru</h2><button class="text-btn" data-go="content">Lihat semua →</button></div>
    <div class="panel"><div class="activity-list" id="recent"><div class="muted">Mengambil aktivitas…</div></div></div>
+   <div class="section-head"><h2>Riwayat persetujuan</h2><span class="muted" style="font-size:10px">Siapa memutuskan apa, dan kapan</span></div>
+   <div class="panel"><div class="activity-list" id="audit-list"><div class="muted" style="font-size:12px">Mengambil riwayat…</div></div></div>
    <div class="footer-note">ALAS DAUN · Small steps, meaningful growth.</div>
   </section>
 
@@ -225,6 +227,7 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
  const ORDERS_URL = BASE + "/list-orders";
  const UPDATE_ORDER_URL = BASE + "/update-order";
  const SUBMIT_URL = BASE + "/submit-brief";
+ const AUDIT_URL = BASE + "/list-audit";
  const STATUS = {
   "Menunggu Persetujuan": {cls:"wait",label:"Menunggu persetujuan"},
   "Disetujui": {cls:"ok",label:"Disetujui"},
@@ -294,6 +297,7 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
    items.sort((a,b)=>Number(b.id)-Number(a.id));
    renderStats();renderContent();
    $("api-state").textContent="Terhubung · "+items.length+" record diterima";
+   loadAudit();
   }catch(e){
    $("content-list").innerHTML='<div class="error">Gagal memuat konten: '+esc(e.message)+'. Periksa status workflow n8n dan konfigurasi CORS.</div>';
    $("recent").innerHTML='<div class="muted" style="font-size:12px">Aktivitas belum dapat dimuat.</div>';
@@ -389,6 +393,30 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
   }catch(err){st.textContent="Gagal mengirim brief: "+err.message;}
   finally{btn.disabled=false;}
  }
+
+ // Identitas dari Telegram hanya untuk pencatatan tampilan. BELUM diverifikasi server (kolom verified = false).
+ function currentActor(){
+  try{
+   const t=window.Telegram&&window.Telegram.WebApp,u=t&&t.initDataUnsafe&&t.initDataUnsafe.user;
+   if(u){const n=[u.first_name,u.last_name].filter(Boolean).join(" ")||u.username||"Pengguna Telegram";return{name:n,id:String(u.id||"")};}
+  }catch(e){}
+  return{name:"Pengguna web",id:""};
+ }
+ async function loadAudit(){
+  const box=$("audit-list");if(!box)return;
+  try{
+   const res=await fetch(AUDIT_URL,{method:"GET",headers:{"Accept":"application/json"}});
+   if(!res.ok)throw new Error("Server menjawab "+res.status);
+   const data=await res.json();
+   const rows=(Array.isArray(data)?data:[data]).filter(x=>x&&x.id!==undefined).sort((a,b)=>new Date(b.created_at||0)-new Date(a.created_at||0)).slice(0,6);
+   box.innerHTML=rows.length?rows.map(r=>{
+    const ok=r.decision==="Disetujui";
+    return '<div class="activity"><div class="activity-mark">'+(ok?"✓":"×")+'</div><div><div class="activity-title">'+esc(r.decision)+' · '+esc(r.content_title||("Konten #"+r.content_id))+'</div><div class="activity-sub">'+esc(r.actor_name||"Tidak diketahui")+(r.created_at?' · '+esc(fmtDate(r.created_at)):'')+(r.verified?'':' · identitas belum diverifikasi server')+'</div></div></div>';
+   }).join(""):'<div class="muted" style="font-size:12px">Belum ada keputusan yang tercatat.</div>';
+  }catch(e){
+   box.innerHTML='<div class="muted" style="font-size:12px">Riwayat belum tersedia ('+esc(e.message)+'). Pastikan webhook list-audit sudah dibuat dan dipublikasikan.</div>';
+  }
+ }
  let pending=null;
  function ask(id,status){
   const it=items.find(x=>String(x.id)===String(id));if(!it||!["Disetujui","Ditolak"].includes(status))return;
@@ -406,7 +434,8 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
    // Kompatibel dengan webhook approval n8n yang ada (GET + query id & status).
    // mode no-cors: perintah tetap terkirim walau webhook tidak mengirim header CORS;
    // hasilnya diverifikasi dengan memuat ulang daftar dari server.
-   await fetch(APPROVE_URL+"?id="+encodeURIComponent(id)+"&status="+encodeURIComponent(status),{mode:"no-cors"});
+   const who=currentActor();
+   await fetch(APPROVE_URL+"?id="+encodeURIComponent(id)+"&status="+encodeURIComponent(status)+"&actor="+encodeURIComponent(who.name)+"&actor_id="+encodeURIComponent(who.id),{mode:"no-cors"});
    await new Promise(r=>setTimeout(r,900));
    await load(true);
    const it=items.find(x=>String(x.id)===String(id));
