@@ -111,6 +111,17 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
 .sheet{padding:22px}.sheet-q{background:var(--ivory);border-radius:14px;padding:11px 13px;font-weight:700;color:var(--forest);margin-bottom:16px;font-size:14px}
 .sheet .card-actions{margin-top:0}
 .sheet .btn-outline{color:var(--forest);border-color:var(--line)}
+.brief{background:#fff;border:1px solid var(--line);border-radius:19px;margin:14px 0 6px;box-shadow:0 7px 22px rgba(23,61,43,.04)}
+.brief summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 17px;font-weight:800;font-size:13px;color:var(--forest);min-height:48px}
+.brief summary::-webkit-details-marker{display:none}.brief summary small{font-weight:600;color:var(--muted);font-size:11px}
+.brief summary::after{content:"+";font-size:20px;line-height:1}.brief[open] summary::after{content:"–"}
+.brief form{padding:2px 17px 17px;display:grid;gap:12px}
+.brief label{display:grid;gap:5px;font-size:11px;font-weight:800;color:var(--forest)}
+.brief input,.brief select,.brief textarea{border:1px solid var(--line);background:#fff;border-radius:12px;padding:11px 12px;font:inherit;font-size:13px;font-weight:500;color:var(--ink);outline:none;width:100%}
+.brief input:focus,.brief select:focus,.brief textarea:focus{border-color:var(--sage)}
+.brief .hint{margin:0;font-size:11px;color:var(--muted)}.brief .btn{width:100%;flex:none;min-height:46px;font-size:12px}
+.brief-status{font-size:12px;color:var(--forest);min-height:18px}
+.btn-neutral{background:#fff;color:var(--forest);border:1px solid var(--line);flex:1}
 </style>
 </head>
 <body>
@@ -152,6 +163,16 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
    <div class="eyebrow">Marketing workspace</div><h1>Content Studio</h1>
    <p class="intro">Tinjau ide dan materi konten yang dihasilkan AI sebelum digunakan.</p>
    <div class="notice"><b>Human-in-the-loop.</b> Konten hanya berubah status setelah tindakan persetujuan manual.</div>
+   <details class="brief" id="brief"><summary><span>✦ Buat konten dari brief<br><small>AI menyusun draf, Anda yang menyetujui</small></span></summary>
+    <form id="brief-form" autocomplete="off">
+     <label>Tujuan konten<input name="goal" required maxlength="140" placeholder="Contoh: Promosi makan siang keluarga"></label>
+     <label>Menu fokus<input name="menu" required maxlength="100" placeholder="Contoh: Paket Keluarga"></label>
+     <label>Platform<select name="platform"><option>Instagram</option><option>TikTok</option><option>Facebook</option><option>WhatsApp</option></select></label>
+     <label>Catatan tambahan (opsional)<textarea name="notes" maxlength="200" rows="2" placeholder="Contoh: nada hangat, tanpa promo"></textarea></label>
+     <p class="hint">AI hanya memakai isi brief. Harga dan promo tidak akan ditambahkan kecuali Anda menuliskannya.</p>
+     <button class="btn btn-primary" id="brief-btn" type="submit">Buat konten dengan AI</button>
+     <div class="brief-status" id="brief-status" role="status" aria-live="polite"></div>
+    </form></details>
    <div class="toolbar"><div class="filters" id="filters"></div><input class="search" id="search" type="search" placeholder="Cari judul atau caption…" aria-label="Cari konten"></div>
    <div class="content-grid" id="content-list"><div class="empty">Memuat konten…</div></div>
    <div class="footer-note">Periksa fakta, penawaran, dan klaim brand sebelum publikasi.</div>
@@ -203,6 +224,7 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
  const APPROVE_URL = BASE + "/approve-content";
  const ORDERS_URL = BASE + "/list-orders";
  const UPDATE_ORDER_URL = BASE + "/update-order";
+ const SUBMIT_URL = BASE + "/submit-brief";
  const STATUS = {
   "Menunggu Persetujuan": {cls:"wait",label:"Menunggu persetujuan"},
   "Disetujui": {cls:"ok",label:"Disetujui"},
@@ -298,7 +320,7 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
    const s=ORD[o.status]||{cls:"wait",label:o.status||"Tanpa status"};
    const next=o.status==="Selesai"?"Diproses":"Selesai";
    const btn=o.status==="Selesai"
-    ?'<button class="btn btn-outline" type="button" data-oid="'+esc(o.id)+'" data-ostatus="Diproses">Kembalikan ke Diproses</button>'
+    ?'<button class="btn btn-neutral" type="button" data-oid="'+esc(o.id)+'" data-ostatus="Diproses">Kembalikan ke Diproses</button>'
     :'<button class="btn btn-primary" type="button" data-oid="'+esc(o.id)+'" data-ostatus="Selesai">✓ Tandai selesai</button>';
    return '<article class="content-card"><div class="card-top"><h3>'+esc(o.customer_name||"Pelanggan")+'</h3><span class="status '+s.cls+'">'+esc(s.label)+'</span></div>'+
     '<div class="meta">Pesanan #'+esc(o.id)+(o.created_at?' · '+esc(fmtDate(o.created_at)):'')+'</div>'+
@@ -341,6 +363,32 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
    toast(o&&o.status===status?"Status pesanan diperbarui":"Status belum berubah. Coba lagi.");
   }catch(e){buttons.forEach(b=>b.disabled=false);toast("Gagal mengirim: "+e.message);}
  }
+
+ async function submitBrief(e){
+  e.preventDefault();
+  const f=e.target,v=n=>f.elements[n].value.trim();
+  const goal=v("goal"),menu=v("menu");if(!goal||!menu)return;
+  const btn=$("brief-btn"),st=$("brief-status");
+  const before=Math.max(0,...items.map(i=>Number(i.id)||0));
+  btn.disabled=true;st.textContent="AI sedang menyusun konten… sekitar 15 detik.";
+  const q=["goal="+encodeURIComponent(goal),"menu="+encodeURIComponent(menu),"platform="+encodeURIComponent(v("platform")),"notes="+encodeURIComponent(v("notes"))].join("&");
+  try{
+   // GET + query ke webhook n8n; no-cors agar perintah tetap terkirim. Hasilnya dipantau dari daftar konten.
+   await fetch(SUBMIT_URL+"?"+q,{mode:"no-cors"});
+   const t0=Date.now();let found=null;
+   while(Date.now()-t0<45000&&!found){
+    await new Promise(r=>setTimeout(r,3000));
+    await load(true);
+    found=items.find(i=>Number(i.id)>before);
+   }
+   if(found){
+    filter="Menunggu Persetujuan";renderFilters();renderContent();f.reset();
+    st.textContent="Draf baru siap ditinjau di bawah.";toast("Draf baru siap ditinjau");
+    $("brief").open=false;window.scrollTo({top:0,behavior:"smooth"});
+   }else st.textContent="Draf belum muncul. Tap tombol muat ulang beberapa detik lagi.";
+  }catch(err){st.textContent="Gagal mengirim brief: "+err.message;}
+  finally{btn.disabled=false;}
+ }
  let pending=null;
  function ask(id,status){
   const it=items.find(x=>String(x.id)===String(id));if(!it||!["Disetujui","Ditolak"].includes(status))return;
@@ -368,6 +416,7 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
  $("filters").addEventListener("click",e=>{const b=e.target.closest("[data-filter]");if(b){filter=b.dataset.filter;renderContent();}});
  $("content-list").addEventListener("click",e=>{const b=e.target.closest("[data-id]");if(b)ask(b.dataset.id,b.dataset.status);});
  $("search").addEventListener("input",renderContent);
+ $("brief-form").addEventListener("submit",submitBrief);
  $("orders-list").addEventListener("click",e=>{const b=e.target.closest("[data-oid]");if(b)askOrder(b.dataset.oid,b.dataset.ostatus);});
  $("orders-filters").addEventListener("click",e=>{const b=e.target.closest("[data-ofilter]");if(b){ofilter=b.dataset.ofilter;renderOrders();}});
  $("dlg-c").addEventListener("click",()=>$("dlg").close());$("dlg-ok").addEventListener("click",commit);
