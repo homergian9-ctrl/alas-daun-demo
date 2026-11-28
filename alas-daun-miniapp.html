@@ -157,10 +157,13 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
    <div class="footer-note">Periksa fakta, penawaran, dan klaim brand sebelum publikasi.</div>
   </section>
 
-  <section class="page" id="page-campaigns">
-   <div class="eyebrow">Perencanaan pemasaran</div><h1>Campaigns</h1>
-   <p class="intro">Ruang untuk menyusun dan memantau aktivitas kampanye.</p>
-   <div class="panel"><div class="module-icon">✦</div><h2>Campaign workspace</h2><p class="muted" style="font-size:13px">Modul kampanye sedang disiapkan. Pada prototype ini, data kampanye belum dihubungkan ke database.</p></div>
+  <section class="page" id="page-orders">
+   <div class="eyebrow">Operasional</div><h1>Orders</h1>
+   <p class="intro">Pantau pesanan dan perbarui statusnya.</p>
+   <div class="notice"><b>Data dummy.</b> Pesanan di halaman ini adalah contoh untuk demo prototype, bukan pesanan pelanggan sebenarnya.</div>
+   <div class="stats" id="orders-stats"></div>
+   <div class="toolbar"><div class="filters" id="orders-filters"></div></div>
+   <div class="content-grid" id="orders-list"><div class="empty">Memuat pesanan…</div></div>
   </section>
 
   <section class="page" id="page-calendar">
@@ -185,7 +188,7 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
  <div class="nav-inner">
   <button class="nav-item" data-page="dashboard" aria-current="page"><span class="ico">⌂</span><span>Home</span></button>
   <button class="nav-item" data-page="content"><span class="ico">▤</span><span>Content</span></button>
-  <button class="nav-item" data-page="campaigns"><span class="ico">✳</span><span>Campaigns</span></button>
+  <button class="nav-item" data-page="orders"><span class="ico">◧</span><span>Orders</span></button>
   <button class="nav-item" data-page="calendar"><span class="ico">▦</span><span>Calendar</span></button>
   <button class="nav-item" data-page="profile"><span class="ico">◉</span><span>Profile</span></button>
  </div>
@@ -198,6 +201,8 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
  const BASE = "https://gianananta128sb.app.n8n.cloud/webhook";
  const LIST_URL = BASE + "/list-content";
  const APPROVE_URL = BASE + "/approve-content";
+ const ORDERS_URL = BASE + "/list-orders";
+ const UPDATE_ORDER_URL = BASE + "/update-order";
  const STATUS = {
   "Menunggu Persetujuan": {cls:"wait",label:"Menunggu persetujuan"},
   "Disetujui": {cls:"ok",label:"Disetujui"},
@@ -205,6 +210,10 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
  };
  const FILTERS = ["Semua","Menunggu Persetujuan","Disetujui","Ditolak"];
  let items = [], filter = "Semua", loading = false;
+ let orders = [], ofilter = "Semua", oloading = false;
+ const ORD = {"Diproses":{cls:"wait",label:"Diproses"},"Selesai":{cls:"ok",label:"Selesai"}};
+ const OFILTERS = ["Semua","Diproses","Selesai"];
+ const rp = n => "Rp"+Number(n||0).toLocaleString("id-ID");
  const $ = id => document.getElementById(id);
  const esc = s => String(s ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
  const fmtDate = v => { if(!v) return ""; const d=new Date(v); return Number.isNaN(d.getTime())?"":d.toLocaleString("id-ID",{dateStyle:"medium",timeStyle:"short"}); };
@@ -270,16 +279,79 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
    renderStats();renderFilters();
   }finally{loading=false;}
  }
+
+ function renderOrders(){
+  const tot=orders.reduce((s,o)=>s+Number(o.total||0),0);
+  const cnt=s=>orders.filter(o=>o.status===s).length;
+  $("orders-stats").innerHTML=
+   '<div class="stat"><div class="stat-top">Pesanan <span class="stat-icon">▤</span></div><strong>'+orders.length+'</strong><small>Total pesanan</small></div>'+
+   '<div class="stat"><div class="stat-top">Omzet <span class="stat-icon">◈</span></div><strong style="font-size:20px">'+rp(tot)+'</strong><small>Dari data dummy</small></div>'+
+   '<div class="stat"><div class="stat-top">Diproses <span class="stat-icon">◷</span></div><strong>'+cnt("Diproses")+'</strong><small>Sedang berjalan</small></div>'+
+   '<div class="stat"><div class="stat-top">Selesai <span class="stat-icon">✓</span></div><strong>'+cnt("Selesai")+'</strong><small>Sudah selesai</small></div>';
+  $("orders-filters").innerHTML=OFILTERS.map(f=>{
+   const n=f==="Semua"?orders.length:cnt(f);
+   return '<button class="filter" type="button" data-ofilter="'+esc(f)+'" aria-pressed="'+(f===ofilter)+'">'+esc(f)+' <span>'+n+'</span></button>';
+  }).join("");
+  const shown=orders.filter(o=>ofilter==="Semua"||o.status===ofilter);
+  if(!shown.length){$("orders-list").innerHTML='<div class="empty">Tidak ada pesanan pada status ini.</div>';return;}
+  $("orders-list").innerHTML=shown.map(o=>{
+   const s=ORD[o.status]||{cls:"wait",label:o.status||"Tanpa status"};
+   const next=o.status==="Selesai"?"Diproses":"Selesai";
+   const btn=o.status==="Selesai"
+    ?'<button class="btn btn-outline" type="button" data-oid="'+esc(o.id)+'" data-ostatus="Diproses">Kembalikan ke Diproses</button>'
+    :'<button class="btn btn-primary" type="button" data-oid="'+esc(o.id)+'" data-ostatus="Selesai">✓ Tandai selesai</button>';
+   return '<article class="content-card"><div class="card-top"><h3>'+esc(o.customer_name||"Pelanggan")+'</h3><span class="status '+s.cls+'">'+esc(s.label)+'</span></div>'+
+    '<div class="meta">Pesanan #'+esc(o.id)+(o.created_at?' · '+esc(fmtDate(o.created_at)):'')+'</div>'+
+    '<p class="caption">'+esc(o.items||"-")+'</p>'+
+    '<div class="visual"><b>Total</b>'+rp(o.total)+'</div>'+
+    '<div class="card-actions">'+btn+'</div></article>';
+  }).join("");
+ }
+ async function loadOrders(quiet){
+  if(oloading)return;oloading=true;
+  if(!quiet)$("orders-list").innerHTML='<div class="empty">Memuat pesanan…</div>';
+  try{
+   const res=await fetch(ORDERS_URL,{method:"GET",headers:{"Accept":"application/json"}});
+   if(!res.ok)throw new Error("Server menjawab "+res.status);
+   const data=await res.json();
+   orders=(Array.isArray(data)?data:[data]).filter(x=>x&&x.id!==undefined).sort((a,b)=>Number(a.id)-Number(b.id));
+   renderOrders();
+  }catch(e){
+   $("orders-stats").innerHTML="";$("orders-filters").innerHTML="";
+   $("orders-list").innerHTML='<div class="error">Gagal memuat pesanan: '+esc(e.message)+'. Pastikan webhook list-orders sudah dibuat dan workflow n8n dipublikasikan.</div>';
+  }finally{oloading=false;}
+ }
+ function askOrder(id,status){
+  const o=orders.find(x=>String(x.id)===String(id));if(!o)return;
+  pending={kind:"order",id,status};
+  $("dlg-t").textContent="Ubah status pesanan?";
+  $("dlg-p").textContent="Status pesanan akan diubah menjadi "+status+".";
+  $("dlg-q").textContent=(o.customer_name||"Pelanggan")+" · "+(o.items||"");
+  $("dlg-ok").textContent="Ya, ubah";$("dlg").showModal();
+ }
+ async function commitOrder(){
+  const {id,status}=pending;
+  const buttons=document.querySelectorAll("#orders-list .card-actions button");buttons.forEach(b=>b.disabled=true);
+  try{
+   // GET + query id & status; no-cors agar perintah tetap terkirim, lalu diverifikasi dari server.
+   await fetch(UPDATE_ORDER_URL+"?id="+encodeURIComponent(id)+"&status="+encodeURIComponent(status),{mode:"no-cors"});
+   await new Promise(r=>setTimeout(r,900));
+   await loadOrders(true);
+   const o=orders.find(x=>String(x.id)===String(id));
+   toast(o&&o.status===status?"Status pesanan diperbarui":"Status belum berubah. Coba lagi.");
+  }catch(e){buttons.forEach(b=>b.disabled=false);toast("Gagal mengirim: "+e.message);}
+ }
  let pending=null;
  function ask(id,status){
   const it=items.find(x=>String(x.id)===String(id));if(!it||!["Disetujui","Ditolak"].includes(status))return;
-  pending={id,status};const ok=status==="Disetujui";
+  pending={kind:"content",id,status};const ok=status==="Disetujui";
   $("dlg-t").textContent=ok?"Setujui konten ini?":"Tolak konten ini?";
   $("dlg-p").textContent=ok?"Konten akan ditandai Disetujui dan siap dijadwalkan untuk diposting.":"Konten akan ditandai Ditolak dan tidak akan diposting.";
   $("dlg-q").textContent=it.title||"Tanpa judul";$("dlg-ok").textContent=ok?"Ya, setujui":"Ya, tolak";
   $("dlg").showModal();
  }
  async function commit(){
+  if(pending&&pending.kind==="order"){$("dlg").close();return commitOrder();}
   const {id,status}=pending;$("dlg").close();
   const buttons=document.querySelectorAll(".card-actions button");buttons.forEach(b=>b.disabled=true);
   try{
@@ -296,8 +368,10 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
  $("filters").addEventListener("click",e=>{const b=e.target.closest("[data-filter]");if(b){filter=b.dataset.filter;renderContent();}});
  $("content-list").addEventListener("click",e=>{const b=e.target.closest("[data-id]");if(b)ask(b.dataset.id,b.dataset.status);});
  $("search").addEventListener("input",renderContent);
+ $("orders-list").addEventListener("click",e=>{const b=e.target.closest("[data-oid]");if(b)askOrder(b.dataset.oid,b.dataset.ostatus);});
+ $("orders-filters").addEventListener("click",e=>{const b=e.target.closest("[data-ofilter]");if(b){ofilter=b.dataset.ofilter;renderOrders();}});
  $("dlg-c").addEventListener("click",()=>$("dlg").close());$("dlg-ok").addEventListener("click",commit);
- $("refresh").addEventListener("click",()=>{load();toast("Memperbarui data…");});
+ $("refresh").addEventListener("click",()=>{load();loadOrders();toast("Memperbarui data…");});
 
  // Telegram SDK enhancement. This is UI integration only, NOT server-side authentication.
  const tg=window.Telegram&&window.Telegram.WebApp;
@@ -316,7 +390,7 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
    }
   }catch(e){console.warn("Telegram SDK initialization:",e);}
  }
- load();
+ load();loadOrders();
 })();
 </script>
 </body>
