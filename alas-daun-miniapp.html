@@ -223,7 +223,9 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
  // Existing n8n webhook paths retained from the original page.
  const BASE = "https://gianananta128sb.app.n8n.cloud/webhook";
  const LIST_URL = BASE + "/list-content";
- const APPROVE_URL = BASE + "/approve-content";
+ // Secure content approval: Telegram initData is verified by the Supabase Edge Function.
+ const VERIFY_MANAGER_URL = "https://ehlwazmepypzhzsevbnn.supabase.co/functions/v1/verify-telegram-manager";
+ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_SijmLk7Z9D0J0Lfo56qmtQ_26Ucfe6v";
  const ORDERS_URL = BASE + "/list-orders";
  const UPDATE_ORDER_URL = BASE + "/update-order";
  const SUBMIT_URL = BASE + "/submit-brief";
@@ -431,16 +433,27 @@ dialog::backdrop{background:rgba(12,24,17,.55)}
   const {id,status}=pending;$("dlg").close();
   const buttons=document.querySelectorAll(".card-actions button");buttons.forEach(b=>b.disabled=true);
   try{
-   // Kompatibel dengan webhook approval n8n yang ada (GET + query id & status).
-   // mode no-cors: perintah tetap terkirim walau webhook tidak mengirim header CORS;
-   // hasilnya diverifikasi dengan memuat ulang daftar dari server.
-   const who=currentActor();
-   await fetch(APPROVE_URL+"?id="+encodeURIComponent(id)+"&status="+encodeURIComponent(status)+"&actor="+encodeURIComponent(who.name)+"&actor_id="+encodeURIComponent(who.id),{mode:"no-cors"});
-   await new Promise(r=>setTimeout(r,900));
+   const tg=window.Telegram&&window.Telegram.WebApp;
+   if(!tg||!tg.initData)throw new Error("Buka Mini App melalui Telegram terlebih dahulu.");
+   const response=await fetch(VERIFY_MANAGER_URL,{
+    method:"POST",
+    headers:{"Content-Type":"application/json","apikey":SUPABASE_PUBLISHABLE_KEY},
+    body:JSON.stringify({initData:tg.initData,content_id:String(id),decision:status})
+   });
+   let result={};
+   try{result=await response.json();}catch(_){throw new Error("Respons server tidak dapat dibaca.");}
+   if(!response.ok||result.error||result.success===false){
+    throw new Error(result.error||result.message||("Server menjawab "+response.status));
+   }
    await load(true);
    const it=items.find(x=>String(x.id)===String(id));
-   toast(it&&it.status===status?(status==="Disetujui"?"Konten berhasil disetujui":"Konten ditolak"):"Status belum berubah. Coba lagi.");
-  }catch(e){buttons.forEach(b=>b.disabled=false);toast("Gagal mengirim: "+e.message);}
+   if(it&&it.status===status){
+    toast(status==="Disetujui"?"Konten berhasil disetujui":"Konten ditolak");
+   }else{
+    buttons.forEach(b=>b.disabled=false);
+    toast("Perintah diterima, tetapi status belum terkonfirmasi. Muat ulang data.");
+   }
+  }catch(e){buttons.forEach(b=>b.disabled=false);toast("Gagal memproses persetujuan: "+e.message);}
  }
  $("filters").addEventListener("click",e=>{const b=e.target.closest("[data-filter]");if(b){filter=b.dataset.filter;renderContent();}});
  $("content-list").addEventListener("click",e=>{const b=e.target.closest("[data-id]");if(b)ask(b.dataset.id,b.dataset.status);});
